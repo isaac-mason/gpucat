@@ -1140,6 +1140,63 @@ async function caseMsaa(): Promise<CaseResult> {
 }
 
 /**
+ * msaa-depth: a near green quad drawn first, then a far red one, into a samples>1 target whose depth is
+ * never sampled (so it lives in a renderbuffer, not a texture). Green means the multisample FBO
+ * depth-tested; red means it drew with no depth attachment at all.
+ */
+async function caseMsaaDepth(): Promise<CaseResult> {
+    const renderer = await newRenderer();
+    const rt = createRenderTarget(SIZE, SIZE, { colorFormat: 'rgba8unorm', depthBuffer: true, samples: 4 });
+
+    const position = attribute('position', d.vec3f);
+    const quad = (z: number, color: [number, number, number]) =>
+        new Mesh(
+            createFullscreenTriangleGeometry(),
+            new Material({
+                vertex: vec4(position.x, position.y, f32(z), f32(1)),
+                fragment: vec4(color[0], color[1], color[2], 1),
+                depthWrite: true,
+                depthCompare: 'less',
+            }),
+        );
+    const scene1 = new Scene();
+    scene1.add(quad(0.25, [0, 1, 0]));
+    scene1.add(quad(0.75, [1, 0, 0]));
+    const camera1 = new PerspectiveCamera();
+    scene1.updateWorldMatrix();
+    camera1.updateViewMatrix();
+
+    const savedTarget = activeTarget;
+    const savedClear = activeClear;
+    activeTarget = rt;
+    activeClear = [0, 0, 0, 1];
+    renderScene(renderer, scene1, camera1);
+    activeTarget = savedTarget;
+    activeClear = savedClear;
+
+    activeClear = [0, 0, 0, 1];
+    const scene2 = new Scene();
+    scene2.add(
+        new Mesh(
+            createFullscreenTriangleGeometry(),
+            new Material({
+                vertex: vec4(attribute('position', d.vec3f), f32(1)),
+                fragment: texture(rt.texture! as Texture).sample(screenUV),
+                depthTest: false,
+            }),
+        ),
+    );
+    const camera2 = new PerspectiveCamera();
+    scene2.updateWorldMatrix();
+    camera2.updateViewMatrix();
+    renderScene(renderer, scene2, camera2);
+
+    const pixel = readCenter(renderer.backend.gl!);
+    renderer.dispose();
+    return { name: 'msaa-depth', pixel, expected: [0, 255, 0, 255], note: 'red means the far quad drew over the near one' };
+}
+
+/**
  * cube-rtt: render a solid known color into every face of a CubeRenderTarget (set activeFace 0..5 and
  * render each), then sample the cube fullscreen and read back. Proves the cube-face FBO attachment
  * path (framebufferTexture2D(TEXTURE_CUBE_MAP_POSITIVE_X + activeFace)) + cube sampling round-trip.
@@ -6127,6 +6184,7 @@ export async function run(): Promise<RunResult> {
             caseReadbackInFlight,
             caseHeadlessOffscreen,
             caseMsaa,
+            caseMsaaDepth,
             caseCubeRtt,
             caseRtMipDepth,
             caseRtArrayLayer,

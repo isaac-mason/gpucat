@@ -546,22 +546,24 @@ function buildMsaaFbo(
     }
     if (drawBuffers.length > 0) gl.drawBuffers(drawBuffers);
 
-    // Multisample depth renderbuffer, matching the target's depth format.
+    // Multisample depth renderbuffer, its format the attachment's: the target's own depth may be a renderbuffer with
+    // no texture behind it, and a target without one here would draw with no depth test at all.
     let depthRenderbuffer: WebGLRenderbuffer | null = null;
-    if (renderTarget._depthAttachment) {
-        const depthData = getTextureData(textures, renderTarget._depthAttachment._gpuTexture);
-        if (depthData) {
-            const rb = createRenderbuffer(gl, state, 'msaa', textureAllocationLabel(renderTarget._depthAttachment._gpuTexture));
-            if (rb) {
-                gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
-                gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, depthData.fmt.internalFormat, w, h);
-                tallyRenderbuffer(state, rb, renderTarget._depthAttachment.format, w, h, samples);
-                const stencil = formatHasStencil(renderTarget._depthAttachment.format);
-                const attachment = stencil ? gl.DEPTH_STENCIL_ATTACHMENT : gl.DEPTH_ATTACHMENT;
-                gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, rb);
-                depthRenderbuffer = rb;
-            }
+    const depth = renderTarget._depthAttachment;
+    if (depth) {
+        const rb = createRenderbuffer(gl, state, 'msaa', textureAllocationLabel(depth._gpuTexture));
+        if (!rb) {
+            gl.deleteFramebuffer(fbo);
+            for (const r of colorRenderbuffers) deleteRenderbuffer(gl, state, r);
+            warnMsaaFallback(state);
+            return null;
         }
+        gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, depthRenderbufferInternalFormat(gl, depth.format), w, h);
+        tallyRenderbuffer(state, rb, depth.format, w, h, samples);
+        const attachment = formatHasStencil(depth.format) ? gl.DEPTH_STENCIL_ATTACHMENT : gl.DEPTH_ATTACHMENT;
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, rb);
+        depthRenderbuffer = rb;
     }
     gl.bindRenderbuffer(gl.RENDERBUFFER, null);
 
